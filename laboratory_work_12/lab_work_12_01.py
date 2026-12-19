@@ -1,23 +1,11 @@
-"""Лабораторная работа № 12. Компиляция и исполнение байткода на стековой ВМ.
-
-Вариант 18: Функции с аргументами и возвратом значения.
-"""
-
-from __future__ import annotations
-
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import re
 import sys
-from typing import Any
 
-
-# ---------------------------------------------------------------------------
-# 1. Узлы AST
-# ---------------------------------------------------------------------------
 
 @dataclass
 class Number:
-    value: int | float
+    value: object
 
 
 @dataclass
@@ -28,260 +16,226 @@ class Variable:
 @dataclass
 class UnaryOp:
     op: str
-    operand: Any
+    operand: object
 
 
 @dataclass
 class BinOp:
     op: str
-    left: Any
-    right: Any
+    left: object
+    right: object
 
 
 @dataclass
 class Assign:
     name: str
-    expr: Any
+    expr: object
 
 
 @dataclass
 class Print:
-    expr: Any
+    expr: object
 
 
 @dataclass
 class If:
-    condition: Any
-    then_body: list[Any]
-    else_body: list[Any] = field(default_factory=list)
+    condition: object
+    then_body: list
+    else_body: list
 
 
 @dataclass
 class While:
-    condition: Any
-    body: list[Any]
+    condition: object
+    body: list
 
 
-# Вариант 18: узлы для функций с аргументами и возвратом значения
 @dataclass
 class FuncDef:
     name: str
-    params: list[str]
-    body: list[Any]
+    params: list
+    body: list
 
 
 @dataclass
 class Return:
-    expr: Any | None = None
+    expr: object = None
 
 
 @dataclass
 class FuncCall:
     name: str
-    args: list[Any]
+    args: list
 
 
 @dataclass
 class ExprStmt:
-    expr: Any
+    expr: object
 
 
-# ---------------------------------------------------------------------------
-# 2. Лексер и парсер (рекурсивный спуск)
-# ---------------------------------------------------------------------------
-
-TOKEN_SPEC = [
-    ("NUMBER",   r"\d+(?:\.\d+)?"),
-    ("OP",       r"==|!=|<=|>=|[+\-*/=<>]"),
-    ("LPAREN",   r"\("),
-    ("RPAREN",   r"\)"),
-    ("LBRACE",   r"\{"),
-    ("RBRACE",   r"\}"),
-    ("COMMA",    r","),
-    ("SEMI",     r";"),
-    ("NEWLINE",  r"\n"),
-    ("COMMENT",  r"#[^\n]*"),
-    ("SKIP",     r"[ \t\r]+"),
-    ("IDENT",    r"[A-Za-z_А-Яа-яЁё][A-Za-z0-9_А-Яа-яЁё]*"),
-    ("MISMATCH", r"."),
-]
-
-TOKEN_RE = re.compile("|".join(f"(?P<{name}>{pattern})" for name, pattern in TOKEN_SPEC))
+TOKEN_RE = re.compile(
+    r"(?P<NUMBER>\d+(?:\.\d+)?)"
+    r"|(?P<OP>==|!=|<=|>=|[+\-*/=<>])"
+    r"|(?P<LPAREN>\()"
+    r"|(?P<RPAREN>\))"
+    r"|(?P<LBRACE>\{)"
+    r"|(?P<RBRACE>\})"
+    r"|(?P<COMMA>,)"
+    r"|(?P<SEMI>;)"
+    r"|(?P<SKIP>[ \t\r\n]+)"
+    r"|(?P<COMMENT>#[^\n]*)"
+    r"|(?P<IDENT>[A-Za-z_А-Яа-яЁё][A-Za-z0-9_А-Яа-яЁё]*)"
+    r"|(?P<BAD>.)"
+)
 
 KEYWORDS = {"if", "else", "while", "print", "def", "return"}
 
 
-@dataclass
-class Token:
-    kind: str
-    value: str
-    pos: int
-
-
-def tokenize(source: str) -> list[Token]:
-    """Разбивает исходный код мини-языка на список токенов."""
-    tokens: list[Token] = []
-    for mo in TOKEN_RE.finditer(source):
-        kind = mo.lastgroup
-        value = mo.group()
-        if kind in ("SKIP", "COMMENT", "NEWLINE"):
+def tokenize(source):
+    tokens = []
+    for m in TOKEN_RE.finditer(source):
+        kind = m.lastgroup
+        val = m.group()
+        if kind in ("SKIP", "COMMENT"):
             continue
-        if kind == "IDENT" and value in KEYWORDS:
-            kind = value.upper()
-        elif kind == "MISMATCH":
-            raise SyntaxError(f"неожиданный символ {value!r} в позиции {mo.start()}")
-        tokens.append(Token(kind, value, mo.start()))
-    tokens.append(Token("EOF", "", len(source)))
+        if kind == "IDENT" and val in KEYWORDS:
+            kind = val.upper()
+        elif kind == "BAD":
+            raise SyntaxError(f"неизвестный символ {val!r}")
+        tokens.append((kind, val))
+    tokens.append(("EOF", ""))
     return tokens
 
 
 class Parser:
-    """Парсер рекурсивного спуска для мини-Python."""
-
-    def __init__(self, tokens: list[Token]) -> None:
+    def __init__(self, tokens):
         self.tokens = tokens
-        self.pos = 0
+        self.i = 0
 
-    def peek(self, offset: int = 0) -> Token:
-        idx = self.pos + offset
-        if idx < len(self.tokens):
-            return self.tokens[idx]
-        return self.tokens[-1]
+    def peek(self, k=0):
+        idx = self.i + k
+        return self.tokens[idx] if idx < len(self.tokens) else ("EOF", "")
 
-    def advance(self) -> Token:
-        tok = self.tokens[self.pos]
-        self.pos += 1
+    def next(self):
+        tok = self.tokens[self.i]
+        self.i += 1
         return tok
 
-    def match(self, kind: str, value: str | None = None) -> Token | None:
-        tok = self.peek()
-        if tok.kind == kind and (value is None or tok.value == value):
-            return self.advance()
+    def match(self, kind, val=None):
+        tk, tv = self.peek()
+        if tk == kind and (val is None or tv == val):
+            return self.next()
         return None
 
-    def expect(self, kind: str, value: str | None = None) -> Token:
-        tok = self.peek()
-        if tok.kind == kind and (value is None or tok.value == value):
-            return self.advance()
-        expected = f"{kind}({value!r})" if value is not None else kind
-        raise SyntaxError(
-            f"ожидался токен {expected}, получен {tok.kind}({tok.value!r}) в позиции {tok.pos}"
-        )
+    def expect(self, kind, val=None):
+        tok = self.match(kind, val)
+        if tok is None:
+            raise SyntaxError(f"ожидалось {kind} {val or ''}, получено {self.peek()}")
+        return tok
 
-    def parse_program(self) -> list[Any]:
-        stmts: list[Any] = []
-        while self.peek().kind != "EOF":
-            if self.match("SEMI"):
-                continue
-            stmts.append(self.parse_stmt())
+    def parse_program(self):
+        out = []
+        while self.peek()[0] != "EOF":
             while self.match("SEMI"):
                 pass
-        return stmts
+            if self.peek()[0] == "EOF":
+                break
+            out.append(self.parse_stmt())
+            while self.match("SEMI"):
+                pass
+        return out
 
-    def parse_block(self) -> list[Any]:
+    def parse_block(self):
         self.expect("LBRACE")
-        stmts: list[Any] = []
-        while self.peek().kind not in ("RBRACE", "EOF"):
-            if self.match("SEMI"):
-                continue
-            stmts.append(self.parse_stmt())
+        out = []
+        while self.peek()[0] not in ("RBRACE", "EOF"):
+            while self.match("SEMI"):
+                pass
+            if self.peek()[0] in ("RBRACE", "EOF"):
+                break
+            out.append(self.parse_stmt())
             while self.match("SEMI"):
                 pass
         self.expect("RBRACE")
-        return stmts
+        return out
 
-    def parse_stmt(self) -> Any:
-        tok = self.peek()
-        if tok.kind == "DEF":
-            return self.parse_funcdef()
-        if tok.kind == "RETURN":
-            self.advance()
-            if self.peek().kind in ("SEMI", "RBRACE", "EOF"):
+    def parse_stmt(self):
+        tk = self.peek()[0]
+        if tk == "DEF":
+            self.next()
+            name = self.expect("IDENT")[1]
+            self.expect("LPAREN")
+            params = []
+            if self.peek()[0] != "RPAREN":
+                params.append(self.expect("IDENT")[1])
+                while self.match("COMMA"):
+                    params.append(self.expect("IDENT")[1])
+            self.expect("RPAREN")
+            return FuncDef(name, params, self.parse_block())
+        if tk == "RETURN":
+            self.next()
+            if self.peek()[0] in ("SEMI", "RBRACE", "EOF"):
                 return Return(None)
             return Return(self.parse_expr())
-        if tok.kind == "PRINT":
-            self.advance()
+        if tk == "PRINT":
+            self.next()
             self.expect("LPAREN")
-            expr = self.parse_expr()
+            e = self.parse_expr()
             self.expect("RPAREN")
-            return Print(expr)
-        if tok.kind == "IF":
-            self.advance()
+            return Print(e)
+        if tk == "IF":
+            self.next()
             cond = self.parse_expr()
-            then_body = self.parse_block()
-            else_body: list[Any] = []
-            if self.match("ELSE"):
-                else_body = self.parse_block()
-            return If(cond, then_body, else_body)
-        if tok.kind == "WHILE":
-            self.advance()
+            then_b = self.parse_block()
+            else_b = self.parse_block() if self.match("ELSE") else []
+            return If(cond, then_b, else_b)
+        if tk == "WHILE":
+            self.next()
             cond = self.parse_expr()
-            body = self.parse_block()
-            return While(cond, body)
-        if tok.kind == "IDENT" and self.peek(1).kind == "OP" and self.peek(1).value == "=":
-            name = self.advance().value
-            self.advance()  # '='
-            expr = self.parse_expr()
-            return Assign(name, expr)
+            return While(cond, self.parse_block())
+        if tk == "IDENT" and self.peek(1) == ("OP", "="):
+            name = self.next()[1]
+            self.next()
+            return Assign(name, self.parse_expr())
         return ExprStmt(self.parse_expr())
 
-    def parse_funcdef(self) -> FuncDef:
-        self.expect("DEF")
-        name = self.expect("IDENT").value
-        self.expect("LPAREN")
-        params: list[str] = []
-        if self.peek().kind != "RPAREN":
-            params.append(self.expect("IDENT").value)
-            while self.match("COMMA"):
-                params.append(self.expect("IDENT").value)
-        self.expect("RPAREN")
-        body = self.parse_block()
-        return FuncDef(name, params, body)
-
-    def parse_expr(self) -> Any:
-        return self.parse_cmp()
-
-    def parse_cmp(self) -> Any:
+    def parse_expr(self):
         node = self.parse_add()
-        while self.peek().kind == "OP" and self.peek().value in ("==", "!=", "<", "<=", ">", ">="):
-            op = self.advance().value
-            right = self.parse_add()
-            node = BinOp(op, node, right)
+        while self.peek()[0] == "OP" and self.peek()[1] in ("==", "!=", "<", "<=", ">", ">="):
+            op = self.next()[1]
+            node = BinOp(op, node, self.parse_add())
         return node
 
-    def parse_add(self) -> Any:
+    def parse_add(self):
         node = self.parse_mul()
-        while self.peek().kind == "OP" and self.peek().value in ("+", "-"):
-            op = self.advance().value
-            right = self.parse_mul()
-            node = BinOp(op, node, right)
+        while self.peek()[0] == "OP" and self.peek()[1] in ("+", "-"):
+            op = self.next()[1]
+            node = BinOp(op, node, self.parse_mul())
         return node
 
-    def parse_mul(self) -> Any:
+    def parse_mul(self):
         node = self.parse_unary()
-        while self.peek().kind == "OP" and self.peek().value in ("*", "/"):
-            op = self.advance().value
-            right = self.parse_unary()
-            node = BinOp(op, node, right)
+        while self.peek()[0] == "OP" and self.peek()[1] in ("*", "/"):
+            op = self.next()[1]
+            node = BinOp(op, node, self.parse_unary())
         return node
 
-    def parse_unary(self) -> Any:
-        if self.peek().kind == "OP" and self.peek().value == "-":
-            op = self.advance().value
-            return UnaryOp(op, self.parse_unary())
+    def parse_unary(self):
+        if self.peek() == ("OP", "-"):
+            self.next()
+            return UnaryOp("-", self.parse_unary())
         return self.parse_primary()
 
-    def parse_primary(self) -> Any:
-        tok = self.peek()
-        if tok.kind == "NUMBER":
-            self.advance()
-            val: int | float = float(tok.value) if "." in tok.value else int(tok.value)
-            return Number(val)
-        if tok.kind == "IDENT":
-            name = self.advance().value
+    def parse_primary(self):
+        tk, tv = self.peek()
+        if tk == "NUMBER":
+            self.next()
+            return Number(float(tv) if "." in tv else int(tv))
+        if tk == "IDENT":
+            name = self.next()[1]
             if self.match("LPAREN"):
-                args: list[Any] = []
-                if self.peek().kind != "RPAREN":
+                args = []
+                if self.peek()[0] != "RPAREN":
                     args.append(self.parse_expr())
                     while self.match("COMMA"):
                         args.append(self.parse_expr())
@@ -292,128 +246,97 @@ class Parser:
             node = self.parse_expr()
             self.expect("RPAREN")
             return node
-        raise SyntaxError(f"неожиданный токен {tok.kind}({tok.value!r}) в позиции {tok.pos}")
+        raise SyntaxError(f"неожиданный токен {self.peek()}")
 
 
-def parse(tokens: list[Token]) -> list[Any]:
+def parse(tokens):
     return Parser(tokens).parse_program()
 
 
-# ---------------------------------------------------------------------------
-# 3. Интерпретатор AST (для сравнения с ВМ и замеров)
-# ---------------------------------------------------------------------------
-
-class _ReturnSignal(Exception):
-    def __init__(self, value: Any) -> None:
+class ReturnValue(Exception):
+    def __init__(self, value):
         self.value = value
 
 
-def eval_ast(statements: list[Any], output: list[Any] | None = None) -> list[Any]:
-    """Исполняет AST напрямую рекурсивным обходом дерева."""
-    globals_env: dict[str, Any] = {}
-    functions: dict[str, FuncDef] = {}
-    out: list[Any] = [] if output is None else output
+def eval_ast(stmts):
+    globs = {}
+    funcs = {}
+    out = []
 
-    def eval_expr(node: Any, locals_env: dict[str, Any] | None) -> Any:
+    def calc(node, loc):
         match node:
-            case Number(value):
-                return value
+            case Number(v):
+                return v
             case Variable(name):
-                if locals_env is not None and name in locals_env:
-                    return locals_env[name]
-                if name in globals_env:
-                    return globals_env[name]
-                raise NameError(f"необъявленная переменная: {name}")
-            case UnaryOp("-", operand):
-                return -eval_expr(operand, locals_env)
-            case BinOp(op, left, right):
-                lv = eval_expr(left, locals_env)
-                rv = eval_expr(right, locals_env)
-                match op:
-                    case "+":  return lv + rv
-                    case "-":  return lv - rv
-                    case "*":  return lv * rv
-                    case "/":  return lv / rv
-                    case "==": return lv == rv
-                    case "!=": return lv != rv
-                    case "<":  return lv < rv
-                    case "<=": return lv <= rv
-                    case ">":  return lv > rv
-                    case ">=": return lv >= rv
-                    case _:    raise ValueError(f"неизвестная операция: {op}")
+                if loc is not None and name in loc:
+                    return loc[name]
+                if name in globs:
+                    return globs[name]
+                raise NameError(name)
+            case UnaryOp("-", x):
+                return -calc(x, loc)
+            case BinOp(op, l, r):
+                a, b = calc(l, loc), calc(r, loc)
+                return {
+                    "+": lambda: a + b,
+                    "-": lambda: a - b,
+                    "*": lambda: a * b,
+                    "/": lambda: a / b,
+                    "==": lambda: a == b,
+                    "!=": lambda: a != b,
+                    "<": lambda: a < b,
+                    "<=": lambda: a <= b,
+                    ">": lambda: a > b,
+                    ">=": lambda: a >= b,
+                }[op]()
             case FuncCall(name, args):
-                if name not in functions:
-                    raise NameError(f"неизвестная функция: {name}")
-                func = functions[name]
-                if len(args) != len(func.params):
-                    raise TypeError(
-                        f"функция {name} ожидает {len(func.params)} арг., получено {len(args)}"
-                    )
-                arg_vals = [eval_expr(a, locals_env) for a in args]
-                call_env = dict(zip(func.params, arg_vals))
+                fn = funcs[name]
+                if len(args) != len(fn.params):
+                    raise TypeError(f"{name}: неверное число аргументов")
+                env = {p: calc(a, loc) for p, a in zip(fn.params, args)}
                 try:
-                    for stmt in func.body:
-                        exec_stmt(stmt, call_env)
-                except _ReturnSignal as sig:
-                    return sig.value
+                    for s in fn.body:
+                        exec_s(s, env)
+                except ReturnValue as rv:
+                    return rv.value
                 return None
-            case _:
-                raise TypeError(f"неизвестный узел выражения: {node!r}")
 
-    def exec_stmt(node: Any, locals_env: dict[str, Any] | None) -> None:
+    def exec_s(node, loc):
         match node:
             case Assign(name, expr):
-                val = eval_expr(expr, locals_env)
-                if locals_env is not None:
-                    locals_env[name] = val
+                v = calc(expr, loc)
+                if loc is not None:
+                    loc[name] = v
                 else:
-                    globals_env[name] = val
+                    globs[name] = v
             case Print(expr):
-                val = eval_expr(expr, locals_env)
-                out.append(val)
-            case If(condition, then_body, else_body):
-                branch = then_body if eval_expr(condition, locals_env) else else_body
-                for stmt in branch:
-                    exec_stmt(stmt, locals_env)
-            case While(condition, body):
-                while eval_expr(condition, locals_env):
-                    for stmt in body:
-                        exec_stmt(stmt, locals_env)
+                out.append(calc(expr, loc))
+            case If(cond, then_b, else_b):
+                for s in (then_b if calc(cond, loc) else else_b):
+                    exec_s(s, loc)
+            case While(cond, body):
+                while calc(cond, loc):
+                    for s in body:
+                        exec_s(s, loc)
             case FuncDef(name, _, _):
-                functions[name] = node
+                funcs[name] = node
             case Return(expr):
-                val = None if expr is None else eval_expr(expr, locals_env)
-                raise _ReturnSignal(val)
+                raise ReturnValue(None if expr is None else calc(expr, loc))
             case ExprStmt(expr):
-                eval_expr(expr, locals_env)
-            case _:
-                raise TypeError(f"неизвестный оператор: {node!r}")
+                calc(expr, loc)
 
-    for stmt in statements:
-        exec_stmt(stmt, None)
+    for s in stmts:
+        exec_s(s, None)
     return out
 
-
-# ---------------------------------------------------------------------------
-# 4. Компилятор AST -> байткод стековой ВМ
-# ---------------------------------------------------------------------------
 
 @dataclass
 class Instruction:
     op: str
-    arg: int | None = None
+    arg: object = None
 
 
-@dataclass
-class FuncInfo:
-    name: str
-    entry: int
-    arity: int
-    params: list[str]
-    locals: dict[str, int]
-
-
-_BIN_OPS = {
+OPS = {
     "+": "ADD",
     "-": "SUB",
     "*": "MUL",
@@ -428,146 +351,113 @@ _BIN_OPS = {
 
 
 class Compiler:
-    """Компилирует AST в байткод стековой ВМ.
+    def __init__(self):
+        self.code = []
+        self.consts = []
+        self.names = {}
+        self.funcs = []
+        self.func_idx = {}
+        self.locals = None
 
-    Инвариант: после компиляции любого узла-выражения
-    на стеке вычислений остаётся ровно одно значение.
-    """
-
-    def __init__(self) -> None:
-        self.code: list[Instruction] = []
-        self.consts: list[int | float | None] = []   # пул констант
-        self.names: dict[str, int] = {}              # имя глобальной -> индекс
-        self.functions: dict[str, FuncInfo] = {}     # имя функции -> метаданные
-        self.func_table: list[FuncInfo] = []         # индекс функции -> FuncInfo
-        self._func_indices: dict[str, int] = {}      # имя функции -> индекс
-        self._current_locals: dict[str, int] | None = None
-
-    def emit(self, op: str, arg: int | None = None) -> int:
-        """Добавляет инструкцию и возвращает её индекс (для патчей)."""
+    def emit(self, op, arg=None):
         self.code.append(Instruction(op, arg))
         return len(self.code) - 1
 
-    def const_index(self, value: int | float | None) -> int:
+    def const_index(self, value):
         for i, c in enumerate(self.consts):
             if type(c) is type(value) and c == value:
                 return i
         self.consts.append(value)
         return len(self.consts) - 1
 
-    def var_index(self, name: str) -> int:
+    def var_index(self, name):
         if name not in self.names:
             self.names[name] = len(self.names)
         return self.names[name]
 
-    def _local_index(self, name: str) -> int:
-        assert self._current_locals is not None
-        if name not in self._current_locals:
-            self._current_locals[name] = len(self._current_locals)
-        return self._current_locals[name]
+    def local_index(self, name):
+        if name not in self.locals:
+            self.locals[name] = len(self.locals)
+        return self.locals[name]
 
-    # --- компиляция выражений ---
-    def compile_expr(self, node: Any) -> None:
+    def compile_expr(self, node):
         match node:
             case Number(value):
                 self.emit("LOAD_CONST", self.const_index(value))
             case Variable(name):
-                if self._current_locals is not None and name in self._current_locals:
-                    self.emit("LOAD_LOCAL", self._current_locals[name])
+                if self.locals is not None and name in self.locals:
+                    self.emit("LOAD_LOCAL", self.locals[name])
                 else:
                     self.emit("LOAD_VAR", self.var_index(name))
             case UnaryOp("-", operand):
                 self.compile_expr(operand)
                 self.emit("UMINUS")
             case BinOp(op, left, right):
-                # дети компилируются слева направо: операнды ложатся
-                # на стек в правильном порядке (левый ниже правого)
                 self.compile_expr(left)
                 self.compile_expr(right)
-                if op not in _BIN_OPS:
-                    raise ValueError(f"неизвестная бинарная операция: {op}")
-                self.emit(_BIN_OPS[op])
+                self.emit(OPS[op])
             case FuncCall(name, args):
-                if name not in self._func_indices:
+                if name not in self.func_idx:
                     raise NameError(f"неизвестная функция: {name}")
-                func_idx = self._func_indices[name]
-                info = self.func_table[func_idx]
-                if len(args) != info.arity:
-                    raise TypeError(
-                        f"функция {name} ожидает {info.arity} арг., получено {len(args)}"
-                    )
-                for arg_expr in args:
-                    self.compile_expr(arg_expr)
-                self.emit("CALL", func_idx)
+                idx = self.func_idx[name]
+                if len(args) != self.funcs[idx][1]:
+                    raise TypeError(f"{name}: неверное число аргументов")
+                for a in args:
+                    self.compile_expr(a)
+                self.emit("CALL", idx)
             case _:
                 raise TypeError(f"неизвестный узел: {node!r}")
 
-    # --- компиляция операторов ---
-    def compile_stmt(self, node: Any) -> None:
+    def compile_stmt(self, node):
         match node:
             case Assign(name, expr):
                 self.compile_expr(expr)
-                if self._current_locals is not None:
-                    self.emit("STORE_LOCAL", self._local_index(name))
+                if self.locals is not None:
+                    self.emit("STORE_LOCAL", self.local_index(name))
                 else:
                     self.emit("STORE_VAR", self.var_index(name))
             case Print(expr):
                 self.compile_expr(expr)
                 self.emit("PRINT")
-            case If(condition, then_body, else_body):
-                # если условие ложно — прыгаем через then-ветку
-                self.compile_expr(condition)
-                patch_then = self.emit("JUMP_IF_FALSE")
-                for stmt in then_body:
-                    self.compile_stmt(stmt)
-                if else_body:
-                    patch_end = self.emit("JUMP_FWD")   # else-ветка прыгает в конец
-                    self.code[patch_then].arg = len(self.code)   # патч № 1
-                    for stmt in else_body:
-                        self.compile_stmt(stmt)
-                    self.code[patch_end].arg = len(self.code)    # патч № 2
+            case If(cond, then_b, else_b):
+                self.compile_expr(cond)
+                p1 = self.emit("JUMP_IF_FALSE")
+                for s in then_b:
+                    self.compile_stmt(s)
+                if else_b:
+                    p2 = self.emit("JUMP_FWD")
+                    self.code[p1].arg = len(self.code)
+                    for s in else_b:
+                        self.compile_stmt(s)
+                    self.code[p2].arg = len(self.code)
                 else:
-                    self.code[patch_then].arg = len(self.code)
-            case While(condition, body):
-                loop_start = len(self.code)          # точка возврата
-                self.compile_expr(condition)
-                patch_exit = self.emit("JUMP_IF_FALSE")
-                for stmt in body:
-                    self.compile_stmt(stmt)
-                self.emit("LOOP", loop_start)        # прыжок назад
-                self.code[patch_exit].arg = len(self.code)
+                    self.code[p1].arg = len(self.code)
+            case While(cond, body):
+                start = len(self.code)
+                self.compile_expr(cond)
+                p = self.emit("JUMP_IF_FALSE")
+                for s in body:
+                    self.compile_stmt(s)
+                self.emit("LOOP", start)
+                self.code[p].arg = len(self.code)
             case FuncDef(name, params, body):
-                if self._current_locals is not None:
-                    raise SyntaxError("вложенные определения функций не поддерживаются")
-                # перепрыгиваем тело функции при основном исполнении
-                patch_skip = self.emit("JUMP_FWD")
+                skip = self.emit("JUMP_FWD")
                 entry = len(self.code)
-                locals_map: dict[str, int] = {p: i for i, p in enumerate(params)}
-                info = FuncInfo(
-                    name=name,
-                    entry=entry,
-                    arity=len(params),
-                    params=list(params),
-                    locals=locals_map,
-                )
-                func_idx = len(self.func_table)
-                self.func_table.append(info)
-                self._func_indices[name] = func_idx
-                self.functions[name] = info
-
-                prev_locals = self._current_locals
-                self._current_locals = locals_map
-                for stmt in body:
-                    self.compile_stmt(stmt)
-                # неявный возврат None, если return не встретился
+                loc = {p: i for i, p in enumerate(params)}
+                idx = len(self.funcs)
+                self.funcs.append([entry, len(params), 0, name])
+                self.func_idx[name] = idx
+                self.locals = loc
+                for s in body:
+                    self.compile_stmt(s)
                 self.emit("LOAD_CONST", self.const_index(None))
                 self.emit("RET")
-                self._current_locals = prev_locals
-
-                self.code[patch_skip].arg = len(self.code)
+                self.funcs[idx][2] = len(loc)
+                self.locals = None
+                self.code[skip].arg = len(self.code)
             case Return(expr):
-                if self._current_locals is None:
-                    raise SyntaxError("оператор return вне функции")
+                if self.locals is None:
+                    raise SyntaxError("return вне функции")
                 if expr is None:
                     self.emit("LOAD_CONST", self.const_index(None))
                 else:
@@ -580,186 +470,125 @@ class Compiler:
                 raise TypeError(f"неизвестный оператор: {node!r}")
 
 
-def compile_program(source: str) -> Compiler:
-    """Лексический, синтаксический анализ и компиляция исходного текста."""
-    statements = parse(tokenize(source))
-    compiler = Compiler()
-    for stmt in statements:
-        compiler.compile_stmt(stmt)
-    compiler.emit("HALT")
-    return compiler
+def compile_program(source):
+    c = Compiler()
+    for s in parse(tokenize(source)):
+        c.compile_stmt(s)
+    c.emit("HALT")
+    return c
 
 
-# ---------------------------------------------------------------------------
-# 5. Виртуальная машина (стековая ВМ с поддержкой кадров вызовов)
-# ---------------------------------------------------------------------------
-
-_UNSET = object()
-MAX_CALL_DEPTH = 1000
+UNSET = object()
 
 
-def run(compiler: Compiler, capture_output: list[Any] | None = None) -> list[Any]:
-    """Исполняет скомпилированный байткод на стековой ВМ."""
-    stack: list[Any] = []                            # стек вычислений
-    variables: list[Any] = [_UNSET] * len(compiler.names)
-    call_stack: list[tuple[int, list[Any]]] = []     # стек кадров: (return_ip, locals)
+def run(compiler, out=None):
+    stack = []
+    vars_ = [UNSET] * len(compiler.names)
+    frames = []
     code = compiler.code
     consts = compiler.consts
-    func_table = compiler.func_table
-    ip = 0                                           # instruction pointer
-    output: list[Any] = [] if capture_output is None else capture_output
+    funcs = compiler.funcs
+    ip = 0
+    show = out is None
+    if out is None:
+        out = []
 
     while ip < len(code):
         instr = code[ip]
-        ip += 1                                      # по умолчанию — следующая инструкция
+        ip += 1
         op, arg = instr.op, instr.arg
 
         match op:
             case "LOAD_CONST":
                 stack.append(consts[arg])
             case "LOAD_VAR":
-                val = variables[arg]
-                if val is _UNSET:
-                    name = next((k for k, v in compiler.names.items() if v == arg), f"#{arg}")
-                    raise NameError(f"чтение необъявленной переменной: {name}")
-                stack.append(val)
+                if vars_[arg] is UNSET:
+                    raise NameError(f"переменная #{arg} не задана")
+                stack.append(vars_[arg])
             case "STORE_VAR":
-                variables[arg] = stack.pop()
+                vars_[arg] = stack.pop()
             case "LOAD_LOCAL":
-                val = call_stack[-1][1][arg]
-                if val is _UNSET:
-                    raise NameError(f"чтение неинициализированной локальной переменной #{arg}")
-                stack.append(val)
+                v = frames[-1][1][arg]
+                if v is UNSET:
+                    raise NameError(f"локальная переменная #{arg} не задана")
+                stack.append(v)
             case "STORE_LOCAL":
-                call_stack[-1][1][arg] = stack.pop()
+                frames[-1][1][arg] = stack.pop()
             case "POP":
                 stack.pop()
             case "UMINUS":
                 stack.append(-stack.pop())
-            case "ADD":
-                right = stack.pop()
-                left = stack.pop()
-                stack.append(left + right)
-            case "SUB":
-                right = stack.pop()
-                left = stack.pop()
-                stack.append(left - right)
-            case "MUL":
-                right = stack.pop()
-                left = stack.pop()
-                stack.append(left * right)
-            case "DIV":
-                right = stack.pop()
-                left = stack.pop()
-                stack.append(left / right)
-            case "EQ":
-                right = stack.pop()
-                left = stack.pop()
-                stack.append(left == right)
-            case "NE":
-                right = stack.pop()
-                left = stack.pop()
-                stack.append(left != right)
-            case "LT":
-                right = stack.pop()
-                left = stack.pop()
-                stack.append(left < right)
-            case "LE":
-                right = stack.pop()
-                left = stack.pop()
-                stack.append(left <= right)
-            case "GT":
-                right = stack.pop()
-                left = stack.pop()
-                stack.append(left > right)
-            case "GE":
-                right = stack.pop()
-                left = stack.pop()
-                stack.append(left >= right)
+            case "ADD" | "SUB" | "MUL" | "DIV" | "EQ" | "NE" | "LT" | "LE" | "GT" | "GE":
+                r = stack.pop()
+                l = stack.pop()
+                if op == "ADD":
+                    stack.append(l + r)
+                elif op == "SUB":
+                    stack.append(l - r)
+                elif op == "MUL":
+                    stack.append(l * r)
+                elif op == "DIV":
+                    stack.append(l / r)
+                elif op == "EQ":
+                    stack.append(l == r)
+                elif op == "NE":
+                    stack.append(l != r)
+                elif op == "LT":
+                    stack.append(l < r)
+                elif op == "LE":
+                    stack.append(l <= r)
+                elif op == "GT":
+                    stack.append(l > r)
+                elif op == "GE":
+                    stack.append(l >= r)
             case "JUMP_IF_FALSE":
                 if not stack.pop():
                     ip = arg
             case "JUMP_FWD" | "LOOP":
                 ip = arg
             case "CALL":
-                if len(call_stack) >= MAX_CALL_DEPTH:
-                    raise RecursionError("превышена максимальная глубина вызовов ВМ")
-                info = func_table[arg]
-                locals_buf: list[Any] = [_UNSET] * len(info.locals)
-                # аргументы снимаются со стека справа налево
-                for i in range(info.arity - 1, -1, -1):
-                    locals_buf[i] = stack.pop()
-                call_stack.append((ip, locals_buf))
-                ip = info.entry
+                entry, arity, nloc, _ = funcs[arg]
+                loc = [UNSET] * nloc
+                for i in range(arity - 1, -1, -1):
+                    loc[i] = stack.pop()
+                frames.append((ip, loc))
+                ip = entry
             case "RET":
-                ret_val = stack.pop()
-                ret_ip, _ = call_stack.pop()
-                ip = ret_ip
-                stack.append(ret_val)
+                val = stack.pop()
+                ip, _ = frames.pop()
+                stack.append(val)
             case "PRINT":
                 val = stack.pop()
-                output.append(val)
-                if capture_output is None:
+                out.append(val)
+                if show:
                     print(val)
             case "HALT":
                 if stack:
-                    raise RuntimeError(
-                        f"нарушен инвариант стека после HALT: осталось элементов {len(stack)}"
-                    )
-                if call_stack:
-                    raise RuntimeError("стек кадров вызовов не пуст после HALT")
+                    raise RuntimeError("стек не пуст после HALT")
                 break
             case _:
                 raise RuntimeError(f"неизвестная инструкция: {op}")
 
-    return output
+    return out
 
 
-# ---------------------------------------------------------------------------
-# 6. Дизассемблер
-# ---------------------------------------------------------------------------
-
-def disasm(compiler: Compiler, annotate: bool = False) -> str:
-    """Возвращает читаемый листинг байткода (аналог dis)."""
-    rev_names = {v: k for k, v in compiler.names.items()}
-    entries = {f.entry: f.name for f in compiler.func_table}
-    lines: list[str] = []
-    for index, instr in enumerate(compiler.code):
+def disasm(compiler):
+    lines = []
+    for i, instr in enumerate(compiler.code):
         arg = "" if instr.arg is None else f"  {instr.arg}"
-        line = f"{index:2d}  {instr.op:<14}{arg}"
-        if annotate:
-            comment = ""
-            if index in entries:
-                comment = f"def {entries[index]}()"
-            elif instr.op == "LOAD_CONST" and instr.arg is not None:
-                comment = repr(compiler.consts[instr.arg])
-            elif instr.op in ("LOAD_VAR", "STORE_VAR") and instr.arg is not None:
-                comment = rev_names.get(instr.arg, "")
-            elif instr.op == "CALL" and instr.arg is not None:
-                f = compiler.func_table[instr.arg]
-                comment = f"{f.name}({', '.join(f.params)})"
-            if comment:
-                line = f"{line:<26}; {comment}"
-        lines.append(line)
+        lines.append(f"{i:2d}  {instr.op:<14}{arg}")
     return "\n".join(lines)
 
 
-# ---------------------------------------------------------------------------
-# 7. Точка входа: файл или REPL
-# ---------------------------------------------------------------------------
-
-def main() -> None:
+def main():
     if len(sys.argv) > 1:
         with open(sys.argv[1], encoding="utf-8") as f:
-            source = f.read()
-        compiler = compile_program(source)
-        print("=== Листинг байткода ===")
-        print(disasm(compiler, annotate=True))
-        print("=== Вывод ВМ ===")
-        run(compiler)
+            c = compile_program(f.read())
+        print(disasm(c))
+        print("---")
+        run(c)
         return
 
-    print("Мини-Python REPL (вариант 18: функции). Пустая строка — выход.")
     while True:
         try:
             line = input(">>> ")
@@ -768,11 +597,11 @@ def main() -> None:
         if not line.strip():
             break
         try:
-            compiler = compile_program(line)
-            print(disasm(compiler, annotate=True))
-            run(compiler)
-        except Exception as exc:
-            print(f"Ошибка: {exc}")
+            c = compile_program(line)
+            print(disasm(c))
+            run(c)
+        except Exception as e:
+            print("Ошибка:", e)
 
 
 if __name__ == "__main__":
