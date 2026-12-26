@@ -2,16 +2,10 @@ import random
 import time
 import unittest
 
-from lab_work_12_01 import (
-    Compiler,
-    Instruction,
-    compile_program,
-    disasm,
-    eval_ast,
-    parse,
-    run,
-    tokenize,
-)
+from compiler import Compiler, Instruction, compile_program
+from disasm import disasm
+from frontend import eval_ast, parse, tokenize
+from vm import run
 
 
 def run_vm(src):
@@ -24,8 +18,8 @@ def run_ast(src):
 
 class TestLab12(unittest.TestCase):
     def test_ref_listing(self):
-        c = compile_program("x = 3; print(x * x + 1)")
-        self.assertEqual(c.code, [
+        compiler = compile_program("x = 3; print(x * x + 1)")
+        self.assertEqual(compiler.code, [
             Instruction("LOAD_CONST", 0),
             Instruction("STORE_VAR", 0),
             Instruction("LOAD_VAR", 0),
@@ -36,7 +30,7 @@ class TestLab12(unittest.TestCase):
             Instruction("PRINT"),
             Instruction("HALT"),
         ])
-        self.assertEqual(run(c, out=[]), [10])
+        self.assertEqual(run(compiler, out=[]), [10])
 
     def test_ops(self):
         self.assertEqual(run_vm("a = 10; b = 3; print(a - b); print(b - a); print(20 / 4); print(-a)"), [7, -7, 5.0, -10])
@@ -58,11 +52,11 @@ class TestLab12(unittest.TestCase):
             run_vm("x = 1 / 0")
         with self.assertRaises(NameError):
             run_vm("print(nope)")
-        c = Compiler()
-        c.emit("LOAD_CONST", c.const_index(5))
-        c.emit("HALT")
+        compiler = Compiler()
+        compiler.emit("LOAD_CONST", compiler.const_index(5))
+        compiler.emit("HALT")
         with self.assertRaises(RuntimeError):
-            run(c, out=[])
+            run(compiler, out=[])
 
     def test_funcs(self):
         src = """
@@ -120,7 +114,7 @@ while i <= {n} {{
 print(s)
 """
     stmts = parse(tokenize(src))
-    c = compile_program(src)
+    compiler = compile_program(src)
 
     def py_run():
         def step(a, b):
@@ -136,7 +130,7 @@ print(s)
     for _ in range(k):
         t = time.perf_counter(); r1 = py_run(); t_py += time.perf_counter() - t
         t = time.perf_counter(); r2 = eval_ast(stmts)[0]; t_ast += time.perf_counter() - t
-        t = time.perf_counter(); r3 = run(c, out=[])[0]; t_vm += time.perf_counter() - t
+        t = time.perf_counter(); r3 = run(compiler, out=[])[0]; t_vm += time.perf_counter() - t
 
     assert r1 == r2 == r3
     print(f"\nCPython: {t_py / k * 1000:.4f} мс")

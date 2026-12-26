@@ -1,4 +1,5 @@
-import lab_work_10_01 as lexer_module
+from lexer import Lexer
+from tokens import LexError
 
 test_cases = [
     "x = 1_000_000;",
@@ -22,8 +23,7 @@ test_cases = [
 for index, source in enumerate(test_cases, 1):
     print("---", index, repr(source))
     try:
-        tokens = lexer_module.Lexer(source).tokenize()
-        for token in tokens:
-            print("{:<6} {:<20} {}:{}".format(token.kind, repr(token.value), token.line, token.col))
-    except lexer_module.LexError as err:
+        for token in Lexer(source).tokenize():
+            print(f"{token.kind:<6} {repr(token.value):<20} {token.line}:{token.col}")
+    except LexError as err:
         print(err)

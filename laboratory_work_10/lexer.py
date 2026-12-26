@@ -1,30 +1,4 @@
-import sys
-
-KEYWORDS = {"если", "иначе", "пока", "возврат", "функция", "истина", "ложь", "программа"}
-SINGLE_OPS = set("+-*/%=<>!&|")
-SEPARATORS = set("(){}[],;.:")
-DOUBLE_OPS = {"==", "!=", "<=", ">=", "+=", "-=", "&&", "||", "++"}
-
-
-class LexError(Exception):
-    def __init__(self, message, line, col):
-        self.message = message
-        self.line = line
-        self.col = col
-
-    def __str__(self):
-        return "LexError [{}:{}]: {}".format(self.line, self.col, self.message)
-
-
-class Token:
-    def __init__(self, kind, value, line, col):
-        self.kind = kind
-        self.value = value
-        self.line = line
-        self.col = col
-
-    def __repr__(self):
-        return "{}:{}@{}:{}".format(self.kind, self.value, self.line, self.col)
+from tokens import DOUBLE_OPS, KEYWORDS, LexError, SEPARATORS, SINGLE_OPS, Token
 
 
 class Lexer:
@@ -46,9 +20,7 @@ class Lexer:
 
     def peek(self, offset=0):
         idx = self.pos + offset
-        if idx < len(self.source):
-            return self.source[idx]
-        return ""
+        return self.source[idx] if idx < len(self.source) else ""
 
     def tokenize(self):
         tokens = []
@@ -174,28 +146,3 @@ class Lexer:
                 self.advance()
             else:
                 chars.append(self.advance())
-
-
-def print_tokens(tokens):
-    fmt = "{:>4}  {:<6}  {:<28}  {:>6}  {:>7}"
-    print(fmt.format("N", "Тип", "Значение", "Строка", "Столбец"))
-    print("-" * 62)
-    for i, token in enumerate(tokens, 1):
-        print(fmt.format(i, token.kind, repr(token.value), token.line, token.col))
-
-
-def main():
-    import os
-    path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "programm.bmstu")
-    try:
-        source = open(path, encoding="utf-8").read()
-        tokens = Lexer(source).tokenize()
-    except LexError as err:
-        print(err)
-        return 1
-    print_tokens(tokens)
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

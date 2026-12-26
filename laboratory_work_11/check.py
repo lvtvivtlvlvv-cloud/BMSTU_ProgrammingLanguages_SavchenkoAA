@@ -1,4 +1,5 @@
-import lab_work_11_01 as parser_module
+from lexer import LexError, Lexer
+from parser import ParseError, Parser
 
 passed = 0
 failed = 0
@@ -6,9 +7,9 @@ failed = 0
 
 def run_parser(source):
     try:
-        tokens = parser_module.Lexer(source).tokenize()
-        return parser_module.Parser(tokens).parse_program(), None
-    except (parser_module.LexError, parser_module.ParseError) as err:
+        tokens = Lexer(source).tokenize()
+        return Parser(tokens).parse_program(), None
+    except (LexError, ParseError) as err:
         return None, str(err)
 
 
@@ -80,4 +81,4 @@ check(17, err is not None and err.startswith("ParseError") and "ожидалос
 tree, err = run_parser("программа T {\n  x = $;\n} конец")
 check(18, err is not None and err.startswith("LexError") and "[2:7]" in err, "$ -> LexError [2:7]")
 
-print("итог: {}/{}".format(passed, passed + failed))
+print(f"итог: {passed}/{passed + failed}")
