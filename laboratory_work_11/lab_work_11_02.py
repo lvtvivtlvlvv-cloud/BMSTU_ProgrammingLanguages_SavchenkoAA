@@ -1,82 +1,83 @@
-import lab_work_11_01 as m
+import lab_work_11_01 as parser_module
 
-a = 0
-b = 0
+passed = 0
+failed = 0
 
 
-def run(s):
+def run_parser(source):
     try:
-        return m.P(m.L(s).run()).run(), None
-    except (m.E, m.PE) as e:
-        return None, str(e)
+        tokens = parser_module.Lexer(source).tokenize()
+        return parser_module.Parser(tokens).parse_program(), None
+    except (parser_module.LexError, parser_module.ParseError) as err:
+        return None, str(err)
 
 
-def chk(i, x, s):
-    global a, b
-    if x:
-        a += 1
-        print("OK  ", i, s)
+def check(number, condition, description):
+    global passed, failed
+    if condition:
+        passed += 1
+        print("OK  ", number, description)
     else:
-        b += 1
-        print("FAIL", i, s)
+        failed += 1
+        print("FAIL", number, description)
 
 
-def prg(s):
-    return "программа T {\n" + s + "\n} конец"
+def wrap_program(body):
+    return "программа T {\n" + body + "\n} конец"
 
 
-t, e = run(prg("x : целое = 2;"))
-chk(1, t and t.name == "T" and t.body[0].name == "x", "имя программы и объявление")
+tree, err = run_parser(wrap_program("x : целое = 2;"))
+check(1, tree and tree.name == "T" and tree.body[0].name == "x", "имя программы и объявление")
 
-t, e = run(prg("x : вещ;"))
-chk(2, t and t.body[0].type == "вещ" and t.body[0].e is None, "тип без значения")
+tree, err = run_parser(wrap_program("x : вещ;"))
+check(2, tree and tree.body[0].type == "вещ" and tree.body[0].expr is None, "тип без значения")
 
-t, e = run(prg("x : целое = 3;"))
-chk(3, t and t.body[0].e.k == "C" and t.body[0].e.v == 3, "целое 3")
+tree, err = run_parser(wrap_program("x : целое = 3;"))
+check(3, tree and tree.body[0].expr.kind == "C" and tree.body[0].expr.value == 3, "целое 3")
 
-t, e = run(prg("x : целое = 0x1F;"))
-chk(4, t and t.body[0].e.v == 31, "0x1F -> 31")
+tree, err = run_parser(wrap_program("x : целое = 0x1F;"))
+check(4, tree and tree.body[0].expr.value == 31, "0x1F -> 31")
 
-t, e = run(prg("x : целое = 0b1010;"))
-chk(5, t and t.body[0].e.v == 10, "0b1010 -> 10")
+tree, err = run_parser(wrap_program("x : целое = 0b1010;"))
+check(5, tree and tree.body[0].expr.value == 10, "0b1010 -> 10")
 
-t, e = run(prg("x : вещ = 1e-5;"))
-chk(6, t and abs(t.body[0].e.v - 1e-5) < 1e-12, "1e-5")
+tree, err = run_parser(wrap_program("x : вещ = 1e-5;"))
+check(6, tree and abs(tree.body[0].expr.value - 1e-5) < 1e-12, "1e-5")
 
-t, e = run(prg("x = 2 + 3 * 4;"))
-chk(7, t and t.body[0].e.op == "+" and t.body[0].e.r.op == "*", "приоритет * над +")
+tree, err = run_parser(wrap_program("x = 2 + 3 * 4;"))
+check(7, tree and tree.body[0].expr.op == "+" and tree.body[0].expr.right.op == "*", "приоритет * над +")
 
-t, e = run(prg("x = 1 - 2 - 3;"))
-chk(8, t and t.body[0].e.op == "-" and t.body[0].e.l.op == "-", "левая ассоциативность")
+tree, err = run_parser(wrap_program("x = 1 - 2 - 3;"))
+check(8, tree and tree.body[0].expr.op == "-" and tree.body[0].expr.left.op == "-", "левая ассоциативность")
 
-t, e = run(prg("x = (1 + 2) * 3;"))
-chk(9, t and t.body[0].e.op == "*" and t.body[0].e.l.op == "+", "скобки")
+tree, err = run_parser(wrap_program("x = (1 + 2) * 3;"))
+check(9, tree and tree.body[0].expr.op == "*" and tree.body[0].expr.left.op == "+", "скобки")
 
-t, e = run(prg("x = -y;"))
-chk(10, t and t.body[0].e.k == "U" and t.body[0].e.op == "-", "унарный минус")
+tree, err = run_parser(wrap_program("x = -y;"))
+check(10, tree and tree.body[0].expr.kind == "U" and tree.body[0].expr.op == "-", "унарный минус")
 
-t, e = run(prg("x = a || b && c;"))
-chk(11, t and t.body[0].e.op == "||" and t.body[0].e.r.op == "&&", "уровни или/и")
+tree, err = run_parser(wrap_program("x = a || b && c;"))
+check(11, tree and tree.body[0].expr.op == "||" and tree.body[0].expr.right.op == "&&", "уровни или/и")
 
-t, e = run(prg('если (x < 1) { печать("a"); } иначе { печать("b"); }'))
-chk(12, t and t.body[0].k == "I" and len(t.body[0].b) == 1, "если/иначе")
+tree, err = run_parser(wrap_program('если (x < 1) { печать("a"); } иначе { печать("b"); }'))
+check(12, tree and tree.body[0].kind == "I" and len(tree.body[0].else_body) == 1, "если/иначе")
 
-t, e = run(prg("пока (x < 5) { x += 1; }"))
-chk(13, t and t.body[0].k == "W" and t.body[0].a[0].op == "+=", "пока и +=")
+tree, err = run_parser(wrap_program("пока (x < 5) { x += 1; }"))
+check(13, tree and tree.body[0].kind == "W" and tree.body[0].body[0].op == "+=", "пока и +=")
 
-t, e = run(prg("печать;"))
-chk(14, t and t.body[0].k == "O" and t.body[0].a == [], "печать без аргументов")
+tree, err = run_parser(wrap_program("печать;"))
+check(14, tree and tree.body[0].kind == "O" and tree.body[0].args == [], "печать без аргументов")
 
-t, e = run(prg("печать(x, 1);"))
-chk(15, t and len(t.body[0].a) == 2, "печать с аргументами")
+tree, err = run_parser(wrap_program("печать(x, 1);"))
+check(15, tree and len(tree.body[0].args) == 2, "печать с аргументами")
 
-t, e = run(prg("возврат;"))
-chk(16, t and t.body[0].k == "R" and t.body[0].e is None, "возврат без значения")
+tree, err = run_parser(wrap_program("возврат;"))
+check(16, tree and tree.body[0].kind == "R" and tree.body[0].expr is None, "возврат без значения")
 
-t, e = run(prg("x = 1"))
-chk(17, e is not None and e.startswith("ParseError") and "ожидалось ;" in e, "нет ; -> ParseError")
+tree, err = run_parser(wrap_program("x = 1"))
+check(17, err is not None and err.startswith("ParseError") and "ожидалось ;" in err, "нет ; -> ParseError")
 
-t, e = run("программа T {\n  x = $;\n} конец")
-chk(18, e is not None and e.startswith("LexError") and "[2:7]" in e, "$ -> LexError [2:7]")
+tree, err = run_parser("программа T {\n  x = $;\n} конец")
+check(18, err is not None and err.startswith("LexError") and "[2:7]" in err, "$ -> LexError [2:7]")
 
-print("итог: {}/{}".format(a, a + b))
+print("итог: {}/{}".format(passed, passed + failed))

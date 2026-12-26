@@ -1,6 +1,6 @@
-import lab_work_10_01 as m
+import lab_work_10_01 as lexer_module
 
-a = [
+test_cases = [
     "x = 1_000_000;",
     "y = 0xFF_FF;",
     "z = 0b1010_0101;",
@@ -19,11 +19,11 @@ a = [
     "/* abc",
 ]
 
-for i, s in enumerate(a, 1):
-    print("---", i, repr(s))
+for index, source in enumerate(test_cases, 1):
+    print("---", index, repr(source))
     try:
-        t = m.L(s).run()
-        for x in t:
-            print("{:<6} {:<20} {}:{}".format(x.t, repr(x.v), x.l, x.c))
-    except m.E as e:
-        print(e)
+        tokens = lexer_module.Lexer(source).tokenize()
+        for token in tokens:
+            print("{:<6} {:<20} {}:{}".format(token.kind, repr(token.value), token.line, token.col))
+    except lexer_module.LexError as err:
+        print(err)

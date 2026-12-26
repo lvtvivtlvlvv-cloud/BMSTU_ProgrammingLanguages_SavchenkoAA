@@ -1,198 +1,199 @@
 import sys
 
-KEY = {"если", "иначе", "пока", "возврат", "функция", "истина", "ложь", "программа"}
-ONE = set("+-*/%=<>!&|")
-SEP = set("(){}[],;.:")
-TWO = {"==", "!=", "<=", ">=", "+=", "-=", "&&", "||", "++"}
+KEYWORDS = {"если", "иначе", "пока", "возврат", "функция", "истина", "ложь", "программа"}
+SINGLE_OPS = set("+-*/%=<>!&|")
+SEPARATORS = set("(){}[],;.:")
+DOUBLE_OPS = {"==", "!=", "<=", ">=", "+=", "-=", "&&", "||", "++"}
 
 
-class E(Exception):
-    def __init__(self, s, l, c):
-        self.s = s
-        self.l = l
-        self.c = c
+class LexError(Exception):
+    def __init__(self, message, line, col):
+        self.message = message
+        self.line = line
+        self.col = col
 
     def __str__(self):
-        return "LexError [{}:{}]: {}".format(self.l, self.c, self.s)
+        return "LexError [{}:{}]: {}".format(self.line, self.col, self.message)
 
 
-class T:
-    def __init__(self, t, v, l, c):
-        self.t = t
-        self.v = v
-        self.l = l
-        self.c = c
+class Token:
+    def __init__(self, kind, value, line, col):
+        self.kind = kind
+        self.value = value
+        self.line = line
+        self.col = col
 
     def __repr__(self):
-        return "{}:{}@{}:{}".format(self.t, self.v, self.l, self.c)
+        return "{}:{}@{}:{}".format(self.kind, self.value, self.line, self.col)
 
 
-class L:
-    def __init__(self, s):
-        self.s = s
-        self.i = 0
-        self.l = 1
-        self.c = 1
+class Lexer:
+    def __init__(self, source):
+        self.source = source
+        self.pos = 0
+        self.line = 1
+        self.col = 1
 
-    def go(self):
-        a = self.s[self.i]
-        self.i += 1
-        if a == "\n":
-            self.l += 1
-            self.c = 1
+    def advance(self):
+        ch = self.source[self.pos]
+        self.pos += 1
+        if ch == "\n":
+            self.line += 1
+            self.col = 1
         else:
-            self.c += 1
-        return a
+            self.col += 1
+        return ch
 
-    def see(self, n=0):
-        a = self.i + n
-        if a < len(self.s):
-            return self.s[a]
+    def peek(self, offset=0):
+        idx = self.pos + offset
+        if idx < len(self.source):
+            return self.source[idx]
         return ""
 
-    def run(self):
-        a = []
-        while self.i < len(self.s):
-            c = self.see()
-            if c in " \t\r\n":
-                self.go()
-            elif c == "/" and self.see(1) == "/":
-                self.com()
-            elif c == "/" and self.see(1) == "*":
-                self.com2()
-            elif c.isdigit() or (c == "." and self.see(1).isdigit()):
-                a.append(self.num())
-            elif c.isalpha() or c == "_":
-                a.append(self.word())
-            elif c == '"':
-                a.append(self.string())
-            elif c in ONE:
-                a.append(self.op())
-            elif c in SEP:
-                a.append(T("SEP", self.go(), self.l, self.c - 1))
+    def tokenize(self):
+        tokens = []
+        while self.pos < len(self.source):
+            ch = self.peek()
+            if ch in " \t\r\n":
+                self.advance()
+            elif ch == "/" and self.peek(1) == "/":
+                self.skip_line_comment()
+            elif ch == "/" and self.peek(1) == "*":
+                self.skip_block_comment()
+            elif ch.isdigit() or (ch == "." and self.peek(1).isdigit()):
+                tokens.append(self.read_number())
+            elif ch.isalpha() or ch == "_":
+                tokens.append(self.read_word())
+            elif ch == '"':
+                tokens.append(self.read_string())
+            elif ch in SINGLE_OPS:
+                tokens.append(self.read_operator())
+            elif ch in SEPARATORS:
+                tokens.append(Token("SEP", self.advance(), self.line, self.col - 1))
             else:
-                raise E("недопустимый символ " + repr(c), self.l, self.c)
-        a.append(T("EOF", "", self.l, self.c))
-        return a
+                raise LexError("недопустимый символ " + repr(ch), self.line, self.col)
+        tokens.append(Token("EOF", "", self.line, self.col))
+        return tokens
 
-    def com(self):
-        while self.see() and self.see() != "\n":
-            self.go()
+    def skip_line_comment(self):
+        while self.peek() and self.peek() != "\n":
+            self.advance()
 
-    def com2(self):
-        l, c = self.l, self.c
-        self.go()
-        self.go()
-        while self.see():
-            if self.see() == "*" and self.see(1) == "/":
-                self.go()
-                self.go()
+    def skip_block_comment(self):
+        start_line, start_col = self.line, self.col
+        self.advance()
+        self.advance()
+        while self.peek():
+            if self.peek() == "*" and self.peek(1) == "/":
+                self.advance()
+                self.advance()
                 return
-            self.go()
-        raise E("незакрытый комментарий", l, c)
+            self.advance()
+        raise LexError("незакрытый комментарий", start_line, start_col)
 
-    def op(self):
-        l, c = self.l, self.c
-        a = self.go()
-        if self.see() and a + self.see() in TWO:
-            self.go()
-            return T("OP", a + self.s[self.i - 1], l, c)
-        return T("OP", a, l, c)
+    def read_operator(self):
+        start_line, start_col = self.line, self.col
+        first = self.advance()
+        if self.peek() and first + self.peek() in DOUBLE_OPS:
+            second = self.advance()
+            return Token("OP", first + second, start_line, start_col)
+        return Token("OP", first, start_line, start_col)
 
-    def word(self):
-        l, c, a = self.l, self.c, self.i
-        while self.see() and (self.see().isalnum() or self.see() == "_"):
-            self.go()
-        v = self.s[a:self.i]
-        if v in KEY:
-            return T("KW", v, l, c)
-        return T("ID", v, l, c)
+    def read_word(self):
+        start_line, start_col, start_pos = self.line, self.col, self.pos
+        while self.peek() and (self.peek().isalnum() or self.peek() == "_"):
+            self.advance()
+        value = self.source[start_pos:self.pos]
+        if value in KEYWORDS:
+            return Token("KW", value, start_line, start_col)
+        return Token("ID", value, start_line, start_col)
 
-    def dig(self, d):
-        k = 0
+    def read_digits(self, alphabet):
+        digits_in_group = 0
         while True:
-            c = self.see()
-            if c and c in d:
-                self.go()
-                k += 1
-            elif c == "_":
-                l, c2 = self.l, self.c
-                if k == 0:
-                    raise E("разделитель в начале числа", l, c2)
-                if not self.see(1) or self.see(1) not in d:
-                    raise E("после _ нужна цифра", l, c2)
-                self.go()
-                k = 0
+            ch = self.peek()
+            if ch and ch in alphabet:
+                self.advance()
+                digits_in_group += 1
+            elif ch == "_":
+                err_line, err_col = self.line, self.col
+                if digits_in_group == 0:
+                    raise LexError("разделитель в начале числа", err_line, err_col)
+                if not self.peek(1) or self.peek(1) not in alphabet:
+                    raise LexError("после _ нужна цифра", err_line, err_col)
+                self.advance()
+                digits_in_group = 0
             else:
                 break
 
-    def num(self):
-        l, c, a = self.l, self.c, self.i
-        if self.see() == "0" and self.see(1) and self.see(1) in "xXbB":
-            p = self.go() + self.go()
-            d = "0123456789abcdefABCDEF" if p.lower() == "0x" else "01"
-            if not self.see() or self.see() not in d:
-                raise E("после " + p + " нужна цифра", self.l, self.c)
-            self.dig(d)
+    def read_number(self):
+        start_line, start_col, start_pos = self.line, self.col, self.pos
+        if self.peek() == "0" and self.peek(1) and self.peek(1) in "xXbB":
+            prefix = self.advance() + self.advance()
+            alphabet = "0123456789abcdefABCDEF" if prefix.lower() == "0x" else "01"
+            if not self.peek() or self.peek() not in alphabet:
+                raise LexError("после " + prefix + " нужна цифра", self.line, self.col)
+            self.read_digits(alphabet)
         else:
-            self.dig("0123456789")
-            if self.see() == "." and self.see(1).isdigit():
-                self.go()
-                self.dig("0123456789")
-            if self.see() and self.see() in "eE":
-                self.go()
-                if self.see() and self.see() in "+-":
-                    self.go()
-                if not self.see().isdigit():
-                    raise E("в экспоненте нужна цифра", self.l, self.c)
-                self.dig("0123456789")
-        v = self.s[a:self.i]
-        if any(x in ".eE" for x in v):
-            return T("FLOAT", v, l, c)
-        return T("INT", v, l, c)
+            self.read_digits("0123456789")
+            if self.peek() == "." and self.peek(1).isdigit():
+                self.advance()
+                self.read_digits("0123456789")
+            if self.peek() and self.peek() in "eE":
+                self.advance()
+                if self.peek() and self.peek() in "+-":
+                    self.advance()
+                if not self.peek().isdigit():
+                    raise LexError("в экспоненте нужна цифра", self.line, self.col)
+                self.read_digits("0123456789")
+        value = self.source[start_pos:self.pos]
+        if any(ch in ".eE" for ch in value):
+            return Token("FLOAT", value, start_line, start_col)
+        return Token("INT", value, start_line, start_col)
 
-    def string(self):
-        l, c = self.l, self.c
-        self.go()
-        a = []
-        e = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}
+    def read_string(self):
+        start_line, start_col = self.line, self.col
+        self.advance()
+        chars = []
+        escapes = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}
         while True:
-            x = self.see()
-            if not x:
-                raise E("строка не закрыта", l, c)
-            if x == "\n":
-                raise E("перевод строки в строке", self.l, self.c)
-            if x == '"':
-                self.go()
-                return T("STR", "".join(a), l, c)
-            if x == "\\":
-                self.go()
-                x = self.see()
-                if x not in e:
-                    raise E("неверная escape-последовательность", self.l, self.c)
-                a.append(e[x])
-                self.go()
+            ch = self.peek()
+            if not ch:
+                raise LexError("строка не закрыта", start_line, start_col)
+            if ch == "\n":
+                raise LexError("перевод строки в строке", self.line, self.col)
+            if ch == '"':
+                self.advance()
+                return Token("STR", "".join(chars), start_line, start_col)
+            if ch == "\\":
+                self.advance()
+                esc = self.peek()
+                if esc not in escapes:
+                    raise LexError("неверная escape-последовательность", self.line, self.col)
+                chars.append(escapes[esc])
+                self.advance()
             else:
-                a.append(self.go())
+                chars.append(self.advance())
 
 
-def show(a):
-    f = "{:>4}  {:<6}  {:<28}  {:>6}  {:>7}"
-    print(f.format("N", "Тип", "Значение", "Строка", "Столбец"))
+def print_tokens(tokens):
+    fmt = "{:>4}  {:<6}  {:<28}  {:>6}  {:>7}"
+    print(fmt.format("N", "Тип", "Значение", "Строка", "Столбец"))
     print("-" * 62)
-    for i, t in enumerate(a, 1):
-        print(f.format(i, t.t, repr(t.v), t.l, t.c))
+    for i, token in enumerate(tokens, 1):
+        print(fmt.format(i, token.kind, repr(token.value), token.line, token.col))
 
 
 def main():
-    p = sys.argv[1] if len(sys.argv) > 1 else "programm.bmstu"
+    import os
+    path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "programm.bmstu")
     try:
-        s = open(p, encoding="utf-8").read()
-        a = L(s).run()
-    except E as e:
-        print(e)
+        source = open(path, encoding="utf-8").read()
+        tokens = Lexer(source).tokenize()
+    except LexError as err:
+        print(err)
         return 1
-    show(a)
+    print_tokens(tokens)
     return 0
 
 
